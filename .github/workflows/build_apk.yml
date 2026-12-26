@@ -1,0 +1,55 @@
+name: Build Ibn Mukhtar POS Mobile APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Gradle wrapper binaries exist
+        run: |
+          if [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            flutter create --platforms=android --org com.ibnalmukhtar --project-name tmp_scaffold /tmp/tmp_scaffold
+            cp -f /tmp/tmp_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
+            cp -f /tmp/tmp_scaffold/android/gradlew android/gradlew
+            cp -f /tmp/tmp_scaffold/android/gradlew.bat android/gradlew.bat
+            chmod +x android/gradlew
+            rm -rf /tmp/tmp_scaffold
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build Release APK
+        run: flutter build apk --release --no-tree-shake-icons
+
+      - name: Rename APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.0.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ibn-mukhtar-pos-mobile-release
+          path: build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.0.0.apk
+          retention-days: 30
