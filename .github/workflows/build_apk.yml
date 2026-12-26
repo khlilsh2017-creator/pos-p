@@ -24,15 +24,16 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Sync Gradle wrapper and root config with Flutter SDK
+      - name: Sync Android Gradle config with Flutter AGP 9.0 SDK
         run: |
-          flutter create --platforms=android --org com.ibnalmukhtar --project-name tmp_scaffold /tmp/tmp_scaffold
+          flutter create --platforms=android --org com.ibnalmukhtar --project-name mobilepos /tmp/tmp_scaffold
           cp -f /tmp/tmp_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
           cp -f /tmp/tmp_scaffold/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/gradle-wrapper.properties
           cp -f /tmp/tmp_scaffold/android/gradlew android/gradlew
           cp -f /tmp/tmp_scaffold/android/gradlew.bat android/gradlew.bat
           cp -f /tmp/tmp_scaffold/android/settings.gradle.kts android/settings.gradle.kts
           cp -f /tmp/tmp_scaffold/android/build.gradle.kts android/build.gradle.kts
+          cp -f /tmp/tmp_scaffold/android/app/build.gradle.kts android/app/build.gradle.kts
           chmod +x android/gradlew
           rm -rf /tmp/tmp_scaffold
 
