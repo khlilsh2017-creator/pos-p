@@ -224,6 +224,9 @@ class ProductModel {
   final String categoryName;
   final String imageUrl;
   final bool isArchived;
+  final bool isInventoried;
+  final bool isVerified;
+  final bool isBundle;
   final bool hasVariants;
 
   const ProductModel({
@@ -238,23 +241,67 @@ class ProductModel {
     this.categoryName = '',
     this.imageUrl = '',
     this.isArchived = false,
+    this.isInventoried = false,
+    this.isVerified = false,
+    this.isBundle = false,
     this.hasVariants = false,
   });
 
-  factory ProductModel.fromJson(Map<String, dynamic> j) => ProductModel(
-        id: asInt(j['id']),
-        name: asStr(j['name'], 'منتج'),
-        sku: asStr(j['sku']),
-        barcode: asStr(j['barcode']),
-        price: asDouble(j['price'] ?? j['sale_price']),
-        cost: asDouble(j['cost'] ?? j['cost_price']),
-        stock: asDouble(j['stock'] ?? j['quantity']),
-        categoryId: j['category_id'] != null ? asInt(j['category_id']) : null,
-        categoryName: asStr(j['category_name']),
-        imageUrl: asStr(j['image_url'] ?? j['image']),
-        isArchived: asBool(j['is_archived']),
-        hasVariants: asBool(j['has_variants']) || asInt(j['variants_count']) > 0,
-      );
+  static bool _parseInventoried(Map<String, dynamic> j) {
+    final flags = [
+      j['is_inventoried'],
+      j['is_audited'],
+      j['is_counted'],
+      j['is_stock_checked'],
+      j['is_inventory_checked'],
+      j['is_majrood'],
+      j['inventoried'],
+      j['audited'],
+    ];
+    if (flags.any((v) => asBool(v))) return true;
+    final st = asStr(j['inventory_status'] ?? j['audit_status']).trim().toLowerCase();
+    return const ['inventoried', 'audited', 'counted', 'checked', 'مجرود', 'تم الجرد'].contains(st);
+  }
+
+  static bool _parseVerified(Map<String, dynamic> j) {
+    final flags = [
+      j['is_verified'],
+      j['verified'],
+      j['inventory_verified'],
+      j['is_documented'],
+      j['documented'],
+      j['is_confirmed'],
+      j['is_synced'],
+      j['store_verified'],
+    ];
+    if (flags.any((v) => asBool(v))) return true;
+    final st = asStr(j['verification_status'] ?? j['doc_status']).trim().toLowerCase();
+    return const ['verified', 'documented', 'confirmed', 'موثق', 'تم التوثيق'].contains(st);
+  }
+
+  factory ProductModel.fromJson(Map<String, dynamic> j) {
+    final bundle = asBool(j['is_bundle']);
+    final rawStock = bundle
+        ? (j['available_bundle_qty'] ?? j['stock_quantity'] ?? j['stock'] ?? j['quantity'])
+        : (j['stock_quantity'] ?? j['stock'] ?? j['quantity']);
+    return ProductModel(
+      id: asInt(j['id']),
+      name: asStr(j['name'], 'منتج'),
+      sku: asStr(j['sku'] ?? j['product_code']),
+      barcode: asStr(j['barcode']),
+      price: asDouble(j['price'] ?? j['sale_price']),
+      cost: asDouble(j['cost'] ?? j['cost_price']),
+      stock: asDouble(rawStock),
+      categoryId: j['category_id'] != null ? asInt(j['category_id']) : null,
+      categoryName: asStr(j['category_name']),
+      imageUrl: asStr(j['image_url'] ?? j['image']),
+      isArchived: asBool(j['is_archived']),
+      isInventoried: _parseInventoried(j),
+      isVerified: _parseVerified(j),
+      isBundle: bundle,
+      hasVariants: asBool(j['has_variants']) || asInt(j['variants_count']) > 0,
+    );
+  }
 }
 
 class OrderItemModel {

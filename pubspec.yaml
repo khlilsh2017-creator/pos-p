@@ -1,7 +1,7 @@
 name: ibn_mukhtar_mobile_pos
 description: تطبيق ابن المختار للطلبات والتوصيل ونقاط البيع الميدانية
 publish_to: 'none'
-version: 2.3.0+4
+version: 2.4.0+5
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
