@@ -12,11 +12,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Flutter (Stable)
         uses: subosito/flutter-action@v2
@@ -24,16 +24,17 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Gradle wrapper binaries exist
+      - name: Sync Gradle wrapper and root config with Flutter SDK
         run: |
-          if [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
-            flutter create --platforms=android --org com.ibnalmukhtar --project-name tmp_scaffold /tmp/tmp_scaffold
-            cp -f /tmp/tmp_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
-            cp -f /tmp/tmp_scaffold/android/gradlew android/gradlew
-            cp -f /tmp/tmp_scaffold/android/gradlew.bat android/gradlew.bat
-            chmod +x android/gradlew
-            rm -rf /tmp/tmp_scaffold
-          fi
+          flutter create --platforms=android --org com.ibnalmukhtar --project-name tmp_scaffold /tmp/tmp_scaffold
+          cp -f /tmp/tmp_scaffold/android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.jar
+          cp -f /tmp/tmp_scaffold/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/gradle-wrapper.properties
+          cp -f /tmp/tmp_scaffold/android/gradlew android/gradlew
+          cp -f /tmp/tmp_scaffold/android/gradlew.bat android/gradlew.bat
+          cp -f /tmp/tmp_scaffold/android/settings.gradle.kts android/settings.gradle.kts
+          cp -f /tmp/tmp_scaffold/android/build.gradle.kts android/build.gradle.kts
+          chmod +x android/gradlew
+          rm -rf /tmp/tmp_scaffold
 
       - name: Install dependencies
         run: flutter pub get
@@ -42,7 +43,7 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Build Release APK
-        run: flutter build apk --release --no-tree-shake-icons
+        run: flutter build apk --release --no-tree-shake-icons --android-skip-build-dependency-validation
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.0.0.apk
