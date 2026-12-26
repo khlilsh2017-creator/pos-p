@@ -269,8 +269,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   }
 
   double get _itemsGrossSubtotal => _cart.fold(0, (s, i) => s + i.grossTotal);
-  double get _itemsDiscountTotal => _cart.fold(0, (s, i) => s + (i.discount * i.quantity));
-  double get _itemsSubtotal => _cart.fold(0, (s, i) => s + i.total);
+  double get _itemsDiscountTotal => _cart.fold(0, (s, i) => s + i.discount);
+  double get _itemsSubtotal => _cart.fold(0, (s, i) => s + i.lineTotal);
   double get _deliveryFee => double.tryParse(_deliveryFeeCtrl.text.trim()) ?? 0;
   double get _rawDiscount => double.tryParse(_discountCtrl.text.trim()) ?? 0;
 
@@ -387,7 +387,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                 const ['داخل صنعاء', 'محافظات', 'استلام من المحل'].contains(c.deliveryType)) {
               delType = c.deliveryType;
             }
-            foundMsg = 'عميل مسجّل (${c.ordersCount} طلب سابق)';
+            foundMsg = 'عميل مسجّل (النقاط: ${c.loyaltyPoints})';
           });
         } else {
           setModal(() => foundMsg = 'عميل جديد — سيتم حفظه تلقائياً');
@@ -939,8 +939,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                   const SizedBox(height: 10),
                   ...variants.map((v) => ListTile(
-                        title: Text(v.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text('المخزون: ${Fmt.qty(v.stock)}'),
+                        title: Text(v.label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text('المخزون: ${Fmt.number(v.stock)}'),
                         trailing: Text(
                           Fmt.money(v.price > 0 ? v.price : p.price, currency: _currencySymbol),
                           style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary),
@@ -965,11 +965,11 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       } else {
         _cart.add(OrderItemModel(
           productId: p.id,
-          name: chosenVariant != null ? '${p.name} (${chosenVariant.name})' : p.name,
+          productName: chosenVariant != null ? '${p.name} (${chosenVariant.label})' : p.name,
           quantity: 1,
-          price: chosenVariant != null && chosenVariant.price > 0 ? chosenVariant.price : p.price,
+          unitPrice: chosenVariant != null && chosenVariant.price > 0 ? chosenVariant.price : p.price,
           variantId: chosenVariant?.id,
-          variantName: chosenVariant?.name ?? '',
+          variantLabel: chosenVariant?.label ?? '',
         ));
         targetIdx = _cart.length - 1;
       }
@@ -992,7 +992,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       final ok = await showConfirmDialog(
         context,
         title: 'حذف المنتج',
-        message: 'سيتم حذف "${_cart[index].name}" من السلة. هل أنت متأكد؟',
+        message: 'سيتم حذف "${_cart[index].productName}" من السلة. هل أنت متأكد؟',
         confirmLabel: 'حذف',
         isDanger: true,
       );
@@ -1100,8 +1100,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   // ===== Edit Cart Item (Price, Qty, Item Discount, Item Note) =====
   Future<void> _openCartItemEditor(int index) async {
     final item = _cart[index];
-    final priceCtrl = TextEditingController(text: item.price.toStringAsFixed(0));
-    final qtyCtrl = TextEditingController(text: Fmt.qty(item.quantity));
+    final priceCtrl = TextEditingController(text: item.unitPrice.toStringAsFixed(0));
+    final qtyCtrl = TextEditingController(text: Fmt.number(item.quantity));
     final discCtrl = TextEditingController(text: item.discount > 0 ? item.discount.toStringAsFixed(0) : '0');
     final noteCtrl = TextEditingController(text: item.notes);
 
@@ -1111,11 +1111,12 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) {
-          final p = double.tryParse(priceCtrl.text.trim()) ?? item.price;
+          final p = double.tryParse(priceCtrl.text.trim()) ?? item.unitPrice;
           final q = double.tryParse(qtyCtrl.text.trim()) ?? item.quantity;
-          final d = (double.tryParse(discCtrl.text.trim()) ?? 0).clamp(0.0, p);
-          final netUnit = (p - d).clamp(0.0, double.infinity);
-          final lineTotal = netUnit * q;
+          final gross = p * q;
+          final d = (double.tryParse(discCtrl.text.trim()) ?? 0).clamp(0.0, gross);
+          final lineTotal = (gross - d).clamp(0.0, double.infinity);
+          final netUnit = q > 0 ? (lineTotal / q) : p;
           return Padding(
             padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 18),
             child: SingleChildScrollView(
@@ -1128,7 +1129,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                       const Icon(Icons.edit_note_rounded, color: AppColors.primary),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(item.name,
+                        child: Text(item.productName,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
@@ -1174,7 +1175,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                     textDirection: TextDirection.ltr,
                     onChanged: (_) => setModal(() {}),
                     decoration: const InputDecoration(
-                      labelText: 'خصم على الوحدة (مبلغ)',
+                      labelText: 'خصم على الصنف (مبلغ)',
                       helperText: 'يظهر في السلة وفي فاتورة PDF (السعر السابق مشطوباً + بعد الخصم)',
                       prefixIcon: Icon(Icons.local_offer_outlined, size: 19),
                     ),
@@ -1242,15 +1243,15 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                   const SizedBox(height: 14),
                   ElevatedButton.icon(
                     onPressed: () {
-                      final newP = double.tryParse(priceCtrl.text.trim()) ?? item.price;
+                      final newP = double.tryParse(priceCtrl.text.trim()) ?? item.unitPrice;
                       final newQ = double.tryParse(qtyCtrl.text.trim()) ?? item.quantity;
-                      final newD = (double.tryParse(discCtrl.text.trim()) ?? 0).clamp(0.0, newP);
+                      final newD = (double.tryParse(discCtrl.text.trim()) ?? 0).clamp(0.0, newP * newQ);
                       setState(() {
                         if (newQ <= 0) {
                           _cart.removeAt(index);
                         } else {
                           _cart[index] = item.copyWith(
-                            price: newP,
+                            unitPrice: newP,
                             quantity: newQ,
                             discount: newD,
                             notes: noteCtrl.text.trim(),
@@ -1701,7 +1702,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                                             borderRadius: BorderRadius.circular(8),
                                           ),
                                           child: Text(
-                                            p.stock <= 0 ? 'نفد' : 'مخزون: ${Fmt.qty(p.stock)}',
+                                            p.stock <= 0 ? 'نفد' : 'مخزون: ${Fmt.number(p.stock)}',
                                             style: TextStyle(
                                                 fontSize: 10.5, fontWeight: FontWeight.w800, color: stockColor),
                                           ),
@@ -1835,7 +1836,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                                           ),
                                         ),
                                         const SizedBox(width: 6),
-                                        StatusPill(label: _deliveryType, color: AppColors.info),
+                                        StatusPill(label: _deliveryType, color: AppColors.cyan),
                                       ],
                                     ),
                                     const SizedBox(height: 3),
@@ -1898,7 +1899,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              Fmt.qty(_totalCartQty),
+                              Fmt.number(_totalCartQty),
                               style: const TextStyle(
                                   color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12),
                             ),
@@ -1939,9 +1940,9 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                           final idx = entry.key;
                           final item = entry.value;
                           final unitDisplay = item.netUnitPrice / _currencyRate;
-                          final prevUnitDisplay = item.price / _currencyRate;
+                          final prevUnitDisplay = item.unitPrice / _currencyRate;
                           final discDisplay = item.discount / _currencyRate;
-                          final totalDisplay = item.total / _currencyRate;
+                          final totalDisplay = item.lineTotal / _currencyRate;
 
                           return Dismissible(
                             key: ValueKey('cart_${item.productId}_${item.variantId}_$idx'),
@@ -1968,7 +1969,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                               return showConfirmDialog(
                                 context,
                                 title: 'حذف المنتج',
-                                message: 'حذف "${item.name}" من السلة؟',
+                                message: 'حذف "${item.productName}" من السلة؟',
                                 confirmLabel: 'حذف',
                                 isDanger: true,
                               );
@@ -1996,7 +1997,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                item.name,
+                                                item.productName,
                                                 maxLines: 2,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
@@ -2070,7 +2071,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                                               ),
                                               Padding(
                                                 padding: const EdgeInsets.symmetric(horizontal: 6),
-                                                child: Text(Fmt.qty(item.quantity),
+                                                child: Text(Fmt.number(item.quantity),
                                                     style: const TextStyle(
                                                         fontWeight: FontWeight.w800, fontSize: 13)),
                                               ),
@@ -2621,7 +2622,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                                           ),
                                         ),
                                         Text(
-                                          p.stock <= 0 ? 'نفد' : Fmt.qty(p.stock),
+                                          p.stock <= 0 ? 'نفد' : Fmt.number(p.stock),
                                           style: TextStyle(
                                               fontSize: 11, fontWeight: FontWeight.w800, color: stockColor),
                                         ),

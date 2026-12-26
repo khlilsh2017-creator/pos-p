@@ -332,6 +332,29 @@ class OrderItemModel {
   bool get hasDiscount => discount > 0;
   double get netUnitPrice => quantity > 0 ? (lineTotal / quantity) : unitPrice;
 
+  OrderItemModel copyWith({
+    int? productId,
+    String? productName,
+    double? quantity,
+    double? unitPrice,
+    double? discount,
+    String? notes,
+    int? variantId,
+    String? variantLabel,
+    String? saleMode,
+  }) =>
+      OrderItemModel(
+        productId: productId ?? this.productId,
+        productName: productName ?? this.productName,
+        quantity: quantity ?? this.quantity,
+        unitPrice: unitPrice ?? this.unitPrice,
+        discount: discount ?? this.discount,
+        notes: notes ?? this.notes,
+        variantId: variantId ?? this.variantId,
+        variantLabel: variantLabel ?? this.variantLabel,
+        saleMode: saleMode ?? this.saleMode,
+      );
+
   factory OrderItemModel.fromJson(Map<String, dynamic> j) => OrderItemModel(
         productId: j['product_id'] != null ? asInt(j['product_id']) : null,
         productName: asStr(j['product_name'] ?? j['name'], 'صنف'),

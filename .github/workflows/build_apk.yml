@@ -47,11 +47,11 @@ jobs:
         run: flutter build apk --release --no-tree-shake-icons --android-skip-build-dependency-validation
 
       - name: Rename APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.4.0.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.4.1.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ibn-mukhtar-pos-mobile-release
-          path: build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.4.0.apk
+          path: build/app/outputs/flutter-apk/ibn-mukhtar-pos-mobile-v2.4.1.apk
           retention-days: 30
