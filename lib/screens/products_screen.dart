@@ -176,7 +176,8 @@ class _ProductsScreenState extends State<ProductsScreen> with SingleTickerProvid
                 const SizedBox(height: 10),
                 if (_categories.isNotEmpty)
                   DropdownButtonFormField<int?>(
-                    value: catId,
+                    isExpanded: true,
+                    value: _categories.any((c) => c.id == catId) ? catId : null,
                     decoration: const InputDecoration(labelText: 'القسم'),
                     items: [
                       const DropdownMenuItem<int?>(value: null, child: Text('بدون قسم')),
@@ -517,7 +518,7 @@ class _ProductsScreenState extends State<ProductsScreen> with SingleTickerProvid
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(c.name, style: const TextStyle(fontWeight: FontWeight.w800)),
+                                Expanded(child: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800))),
                                 IconButton(
                                   icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger),
                                   onPressed: () async {

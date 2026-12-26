@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../core/formatters.dart';
 
 class UserModel {
@@ -279,7 +280,10 @@ class OrderItemModel {
     this.saleMode = 'size',
   });
 
-  double get lineTotal => (quantity * unitPrice) - discount;
+  double get grossTotal => quantity * unitPrice;
+  double get lineTotal => ((quantity * unitPrice) - discount).clamp(0, double.infinity);
+  bool get hasDiscount => discount > 0;
+  double get netUnitPrice => quantity > 0 ? (lineTotal / quantity) : unitPrice;
 
   factory OrderItemModel.fromJson(Map<String, dynamic> j) => OrderItemModel(
         productId: j['product_id'] != null ? asInt(j['product_id']) : null,
@@ -327,6 +331,7 @@ class OrderModel {
   final String notes;
   final String createdAt;
   final List<OrderItemModel> items;
+  final List<String> orderImages;
   final double cashCollected;
   final double walletCollected;
   final String currencySymbol;
@@ -352,12 +357,16 @@ class OrderModel {
     this.notes = '',
     this.createdAt = '',
     this.items = const [],
+    this.orderImages = const [],
     this.cashCollected = 0,
     this.walletCollected = 0,
     this.currencySymbol = 'ر.ي',
   });
 
   String get primaryPhone => customerPhones.isNotEmpty ? customerPhones.first : '';
+  double get itemsGrossSubtotal => items.fold(0.0, (s, it) => s + it.grossTotal);
+  double get itemsDiscountTotal => items.fold(0.0, (s, it) => s + it.discount);
+  double get itemsNetSubtotal => items.fold(0.0, (s, it) => s + it.lineTotal);
 
   static const Set<String> operationalStatuses = {
     'pending',
@@ -421,6 +430,25 @@ class OrderModel {
       });
     }
 
+    final parsedImages = <String>[];
+    final rawImgs = j['order_images'];
+    if (rawImgs is List) {
+      for (final img in rawImgs) {
+        final s = img.toString().trim();
+        if (s.isNotEmpty) parsedImages.add(s);
+      }
+    } else if (rawImgs is String && rawImgs.trim().startsWith('[')) {
+      try {
+        final dec = jsonDecode(rawImgs);
+        if (dec is List) {
+          for (final img in dec) {
+            final s = img.toString().trim();
+            if (s.isNotEmpty) parsedImages.add(s);
+          }
+        }
+      } catch (_) {}
+    }
+
     return OrderModel(
       id: asInt(j['id'] ?? j['order_id']),
       invoiceNumber: asStr(j['invoice_number']),
@@ -442,6 +470,7 @@ class OrderModel {
       notes: asStr(j['notes']),
       createdAt: asStr(j['created_at'] ?? j['order_date']),
       items: parsedItems,
+      orderImages: parsedImages,
       cashCollected: asDouble(j['cash_collected']),
       walletCollected: asDouble(j['wallet_collected']),
       currencySymbol: asStr(j['currency_symbol'], 'ر.ي'),
@@ -462,6 +491,7 @@ class ReservationModel {
   final String createdAt;
   final String notes;
   final List<OrderItemModel> items;
+  final List<String> orderImages;
 
   const ReservationModel({
     required this.id,
@@ -476,6 +506,7 @@ class ReservationModel {
     this.createdAt = '',
     this.notes = '',
     this.items = const [],
+    this.orderImages = const [],
   });
 
   double get remaining => (totalAmount - depositAmount).clamp(0, double.infinity);

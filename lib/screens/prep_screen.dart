@@ -145,8 +145,15 @@ class _PrepScreenState extends State<PrepScreen> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text('#${o.id} • ${o.customerName}',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                                    Expanded(
+                                      child: Text(
+                                        '#${o.id} • ${o.customerName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
                                     StatusPill(
                                       label: 'مُجهز $checked من $totalItems',
                                       color: progress >= 1.0 ? AppColors.success : AppColors.warning,

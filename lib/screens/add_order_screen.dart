@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/api_client.dart';
@@ -53,6 +55,9 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
   List<WalletModel> _wallets = [];
   List<CurrencyModel> _currencies = [];
   final List<OrderItemModel> _cart = [];
+  final List<String> _attachedImages = [];
+  final ImagePicker _imagePicker = ImagePicker();
+  bool _pickingImages = false;
 
   bool _loadingMeta = true;
   bool _submitting = false;
@@ -83,14 +88,22 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     }
     _addressCtrl.text = o.customerAddress;
     _governorate = Fmt.yemeniGovernorates.contains(o.governorate) ? o.governorate : 'صنعاء';
-    _deliveryType = o.deliveryType.isNotEmpty ? o.deliveryType : 'داخل صنعاء';
+    _deliveryType = const ['داخل صنعاء', 'محافظات', 'استلام من المحل'].contains(o.deliveryType) ? o.deliveryType : 'داخل صنعاء';
     _deliveryFeeCtrl.text = o.deliveryFee.toStringAsFixed(0);
     _feePaidWithOrder = o.deliveryFeePayment == 'مع الطلب';
-    _paymentMethod = o.paymentMethod.isNotEmpty ? o.paymentMethod : 'عند الاستلام';
+    _paymentMethod = const [
+      'عند الاستلام',
+      'مدفوع مسبقاً (نقدي)',
+      'مدفوع مسبقاً (محفظة)',
+      'مدفوع مسبقاً (مختلط)',
+    ].contains(o.paymentMethod)
+        ? o.paymentMethod
+        : (o.paymentMethod == 'مختلط' ? 'مدفوع مسبقاً (مختلط)' : 'عند الاستلام');
     _discountCtrl.text = o.discountAmount.toStringAsFixed(0);
     _notesCtrl.text = o.notes;
     _selectedDriverId = o.driverId;
     _cart.addAll(o.items);
+    _attachedImages.addAll(o.orderImages);
   }
 
   @override
@@ -475,6 +488,255 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
     });
   }
 
+
+  Future<void> _pickImageFromCamera() async {
+    if (_pickingImages) return;
+    setState(() => _pickingImages = true);
+    try {
+      final XFile? photo = await _imagePicker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 900,
+        maxHeight: 900,
+        imageQuality: 75,
+      );
+      if (photo != null) {
+        final bytes = await photo.readAsBytes();
+        final dataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+        setState(() => _attachedImages.add(dataUrl));
+        if (mounted) showAppSnack(context, 'تم إرفاق الصورة من الكاميرا بنجاح', isSuccess: true);
+      }
+    } catch (e) {
+      if (mounted) showAppSnack(context, 'تعذر فتح الكاميرا: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _pickingImages = false);
+    }
+  }
+
+  Future<void> _pickImagesFromGallery() async {
+    if (_pickingImages) return;
+    setState(() => _pickingImages = true);
+    try {
+      final List<XFile> files = await _imagePicker.pickMultiImage(
+        maxWidth: 900,
+        maxHeight: 900,
+        imageQuality: 75,
+      );
+      if (files.isNotEmpty) {
+        for (final f in files) {
+          final bytes = await f.readAsBytes();
+          _attachedImages.add('data:image/jpeg;base64,${base64Encode(bytes)}');
+        }
+        setState(() {});
+        if (mounted) showAppSnack(context, 'تم إرفاق ${files.length} صور من المعرض', isSuccess: true);
+      }
+    } catch (e) {
+      if (mounted) showAppSnack(context, 'تعذر فتح المعرض: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _pickingImages = false);
+    }
+  }
+
+  Widget _buildImageThumbnail(String src) {
+    if (src.startsWith('data:image')) {
+      try {
+        final b64 = src.split(',').last;
+        return Image.memory(base64Decode(b64), fit: BoxFit.cover);
+      } catch (_) {}
+    }
+    if (src.startsWith('http://') || src.startsWith('https://')) {
+      return Image.network(src, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined));
+    }
+    return const Icon(Icons.image_outlined);
+  }
+
+  void _openImageLightbox(String src) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(12),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: Center(child: _buildImageThumbnail(src)),
+            ),
+            Positioned(
+              top: 8,
+              left: 8,
+              child: IconButton.filled(
+                onPressed: () => Navigator.pop(ctx),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCartItemEditor(int index) async {
+    final item = _cart[index];
+    final qtyCtrl = TextEditingController(text: Fmt.number(item.quantity));
+    final priceCtrl = TextEditingController(text: item.unitPrice.toStringAsFixed(0));
+    final discCtrl = TextEditingController(text: item.discount.toStringAsFixed(0));
+    final noteCtrl = TextEditingController(text: item.notes);
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final q = double.tryParse(qtyCtrl.text.trim()) ?? item.quantity;
+          final p = double.tryParse(priceCtrl.text.trim()) ?? item.unitPrice;
+          final d = double.tryParse(discCtrl.text.trim()) ?? 0;
+          final gross = q * p;
+          final net = (gross - d).clamp(0.0, double.infinity);
+
+          return Padding(
+            padding: EdgeInsets.only(
+              right: 18,
+              left: 18,
+              top: 18,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'تعديل الصنف: ${item.productName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: qtyCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setS(() {}),
+                          decoration: const InputDecoration(labelText: 'الكمية'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: priceCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setS(() {}),
+                          decoration: const InputDecoration(labelText: 'سعر الوحدة'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: discCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setS(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'خصم على هذا المنتج (مبلغ)',
+                      prefixIcon: Icon(Icons.discount_outlined, color: AppColors.success),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة على المنتج (اللون، المقاس، الشكل...)',
+                      prefixIcon: Icon(Icons.sticky_note_2_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withAlpha(18),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (d > 0)
+                          Text(
+                            'قبل الخصم: ${Fmt.money(gross, currency: _currencySymbol)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.lightMuted,
+                              decoration: TextDecoration.lineThrough,
+                            ),
+                          )
+                        else
+                          const Text('الإجمالي بعد التعديل:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        Text(
+                          Fmt.money(net, currency: _currencySymbol),
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger),
+                        onPressed: () {
+                          setState(() => _cart.removeAt(index));
+                          Navigator.pop(ctx);
+                        },
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('حذف'),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            final newQty = (double.tryParse(qtyCtrl.text.trim()) ?? item.quantity).clamp(0.1, 99999.0);
+                            final newPrice = (double.tryParse(priceCtrl.text.trim()) ?? item.unitPrice).clamp(0.0, 99999999.0);
+                            final newDisc = (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, newQty * newPrice);
+                            setState(() {
+                              _cart[index] = OrderItemModel(
+                                productId: item.productId,
+                                productName: item.productName,
+                                quantity: newQty,
+                                unitPrice: newPrice,
+                                discount: newDisc,
+                                notes: noteCtrl.text.trim(),
+                                variantId: item.variantId,
+                                variantLabel: item.variantLabel,
+                                saleMode: item.saleMode,
+                              );
+                            });
+                            Navigator.pop(ctx);
+                          },
+                          icon: const Icon(Icons.check_rounded),
+                          label: const Text('حفظ الخصم والملاحظة'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _submitOrder() async {
     if (_submitting) return;
     if (_cart.isEmpty) {
@@ -500,10 +762,20 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       'delivery_fee': _deliveryFee,
       'delivery_fee_payment': _feePaidWithOrder ? 'مع الطلب' : 'عند الاستلام',
       'payment_method': finalPm,
-      'prepaid_cash_amount': double.tryParse(_prepaidCashCtrl.text.trim()) ?? 0,
-      'prepaid_wallet_amount': double.tryParse(_prepaidWalletCtrl.text.trim()) ?? 0,
+      'prepaid_payment_method': _paymentMethod == 'مدفوع مسبقاً (نقدي)'
+          ? 'نقدي'
+          : (_paymentMethod == 'مدفوع مسبقاً (محفظة)' ? 'محفظة' : null),
+      'prepaid_cash_amount': _paymentMethod == 'مدفوع مسبقاً (نقدي)'
+          ? _grandTotal
+          : (double.tryParse(_prepaidCashCtrl.text.trim()) ?? 0),
+      'prepaid_wallet_amount': _paymentMethod == 'مدفوع مسبقاً (محفظة)'
+          ? _grandTotal
+          : (double.tryParse(_prepaidWalletCtrl.text.trim()) ?? 0),
       'prepaid_wallet_id': _selectedWalletId,
       'currency_id': _selectedCurrencyId,
+      'cash_currency_id': _selectedCurrencyId,
+      'wallet_currency_id': _selectedCurrencyId,
+      'order_images': List<String>.from(_attachedImages),
       'items': _cart.map((e) => e.toPayload()).toList(),
       'notes': _notesCtrl.text.trim(),
       'driver_id': _selectedDriverId,
@@ -577,6 +849,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
         notes: _notesCtrl.text.trim(),
         createdAt: DateTime.now().toIso8601String(),
         items: List<OrderItemModel>.from(_cart),
+        orderImages: List<String>.from(_attachedImages),
         currencySymbol: _currencySymbol,
       );
 
@@ -621,9 +894,13 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () {
+                    onPressed: () async {
                       Navigator.pop(ctx);
-                      PdfInvoiceService.printOrderInvoice(order);
+                      try {
+                        await PdfInvoiceService.printOrderInvoice(order);
+                      } catch (e) {
+                        if (mounted) showAppSnack(context, 'تعذر الطباعة: $e', isError: true);
+                      }
                     },
                     icon: const Icon(Icons.picture_as_pdf_rounded),
                     label: const Text('فاتورة PDF'),
@@ -672,6 +949,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
       _prepaidCashCtrl.text = '0';
       _prepaidWalletCtrl.text = '0';
       _cart.clear();
+      _attachedImages.clear();
       _customerBadge = null;
       _couponMsg = null;
       _couponDiscount = 0;
@@ -718,12 +996,21 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(Icons.person_pin_rounded, color: AppColors.primary, size: 20),
-                          SizedBox(width: 6),
-                          Text('بيانات العميل والتوصيل', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                        ],
+                      const Expanded(
+                        child: Row(
+                          children: [
+                            Icon(Icons.person_pin_rounded, color: AppColors.primary, size: 20),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'بيانات العميل والتوصيل',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       if (_customerBadge != null)
                         StatusPill(label: _customerBadge!, color: AppColors.purple),
@@ -769,6 +1056,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                           value: _governorate,
                           decoration: const InputDecoration(labelText: 'المحافظة'),
                           items: Fmt.yemeniGovernorates
@@ -786,6 +1074,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                           value: _deliveryType,
                           decoration: const InputDecoration(labelText: 'نوع التوصيل'),
                           items: const [
@@ -883,71 +1172,229 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Theme.of(context).dividerColor),
+                          border: Border.all(
+                            color: it.hasDiscount ? AppColors.success.withAlpha(110) : Theme.of(context).dividerColor,
+                          ),
                         ),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    it.variantLabel.isNotEmpty ? '${it.productName} (${it.variantLabel})' : it.productName,
-                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        it.variantLabel.isNotEmpty ? '${it.productName} (${it.variantLabel})' : it.productName,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          if (it.hasDiscount)
+                                            Text(
+                                              Fmt.money(it.grossTotal, currency: _currencySymbol),
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                color: AppColors.lightMuted,
+                                                decoration: TextDecoration.lineThrough,
+                                              ),
+                                            ),
+                                          Text(
+                                            Fmt.money(it.lineTotal, currency: _currencySymbol),
+                                            style: const TextStyle(fontSize: 13, color: AppColors.primary, fontWeight: FontWeight.w800),
+                                          ),
+                                          if (it.hasDiscount)
+                                            StatusPill(
+                                              label: 'خصم ${Fmt.number(it.discount)}',
+                                              color: AppColors.success,
+                                            ),
+                                        ],
+                                      ),
+                                      if (it.notes.trim().isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'ملاحظة: ${it.notes.trim()}',
+                                          style: const TextStyle(fontSize: 11.5, color: AppColors.warning, fontWeight: FontWeight.w700),
+                                        ),
+                                      ],
+                                    ],
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${Fmt.money(it.unitPrice, currency: _currencySymbol)} × ${Fmt.number(it.quantity)} = ${Fmt.money(it.lineTotal, currency: _currencySymbol)}',
-                                    style: const TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.w700),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.remove_circle_outline_rounded, color: AppColors.danger),
+                                  onPressed: () {
+                                    setState(() {
+                                      if (it.quantity > 1) {
+                                        _cart[i] = OrderItemModel(
+                                          productId: it.productId,
+                                          productName: it.productName,
+                                          quantity: it.quantity - 1,
+                                          unitPrice: it.unitPrice,
+                                          discount: it.discount,
+                                          notes: it.notes,
+                                          variantId: it.variantId,
+                                          variantLabel: it.variantLabel,
+                                        );
+                                      } else {
+                                        _cart.removeAt(i);
+                                      }
+                                    });
+                                  },
+                                ),
+                                Text(Fmt.number(it.quantity), style: const TextStyle(fontWeight: FontWeight.w800)),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.success),
+                                  onPressed: () {
+                                    setState(() {
+                                      _cart[i] = OrderItemModel(
+                                        productId: it.productId,
+                                        productName: it.productName,
+                                        quantity: it.quantity + 1,
+                                        unitPrice: it.unitPrice,
+                                        discount: it.discount,
+                                        notes: it.notes,
+                                        variantId: it.variantId,
+                                        variantLabel: it.variantLabel,
+                                      );
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 34),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
+                                    onPressed: () => _openCartItemEditor(i),
+                                    icon: const Icon(Icons.discount_outlined, size: 15, color: AppColors.primary),
+                                    label: Text(
+                                      it.hasDiscount || it.notes.isNotEmpty ? 'تعديل الخصم / الملاحظة' : 'خصم وملاحظة على المنتج',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.remove_circle_outline_rounded, color: AppColors.danger),
-                              onPressed: () {
-                                setState(() {
-                                  if (it.quantity > 1) {
-                                    _cart[i] = OrderItemModel(
-                                      productId: it.productId,
-                                      productName: it.productName,
-                                      quantity: it.quantity - 1,
-                                      unitPrice: it.unitPrice,
-                                      discount: it.discount,
-                                      notes: it.notes,
-                                      variantId: it.variantId,
-                                      variantLabel: it.variantLabel,
-                                    );
-                                  } else {
-                                    _cart.removeAt(i);
-                                  }
-                                });
-                              },
-                            ),
-                            Text(Fmt.number(it.quantity), style: const TextStyle(fontWeight: FontWeight.w800)),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.success),
-                              onPressed: () {
-                                setState(() {
-                                  _cart[i] = OrderItemModel(
-                                    productId: it.productId,
-                                    productName: it.productName,
-                                    quantity: it.quantity + 1,
-                                    unitPrice: it.unitPrice,
-                                    discount: it.discount,
-                                    notes: it.notes,
-                                    variantId: it.variantId,
-                                    variantLabel: it.variantLabel,
-                                  );
-                                });
-                              },
+                                ),
+                                const SizedBox(width: 8),
+                                IconButton(
+                                  tooltip: 'حذف المنتج',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 20),
+                                  onPressed: () => setState(() => _cart.removeAt(i)),
+                                ),
+                              ],
                             ),
                           ],
                         ),
                       );
                     }),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+
+            // Attached Order Images Card (Camera + Gallery)
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.photo_library_rounded, color: AppColors.purple, size: 20),
+                          const SizedBox(width: 6),
+                          Text('صور الطلب التوضيحية (${_attachedImages.length})',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                      if (_pickingImages)
+                        const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _pickingImages ? null : _pickImageFromCamera,
+                          icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                          label: const Text('الكاميرا'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _pickingImages ? null : _pickImagesFromGallery,
+                          icon: const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const Text('من المعرض'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (_attachedImages.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.purple.withAlpha(14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Text(
+                        'لم يتم إرفاق صور بعد — يمكنك التقاط صورة بالكاميرا أو اختيار صور من المعرض',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: AppColors.lightMuted, fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      height: 92,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _attachedImages.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 10),
+                        itemBuilder: (_, idx) {
+                          final src = _attachedImages[idx];
+                          return Stack(
+                            children: [
+                              GestureDetector(
+                                onTap: () => _openImageLightbox(src),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: SizedBox(width: 92, height: 92, child: _buildImageThumbnail(src)),
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                left: 4,
+                                child: GestureDetector(
+                                  onTap: () => setState(() => _attachedImages.removeAt(idx)),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(color: Colors.black87, shape: BoxShape.circle),
+                                    child: const Icon(Icons.close_rounded, color: Colors.white, size: 14),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -966,7 +1413,18 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
+                  if (_currencies.isNotEmpty) ...[
+                    DropdownButtonFormField<int>(
+                    isExpanded: true,
+                      value: _currencies.any((c) => c.id == _selectedCurrencyId) ? _selectedCurrencyId : null,
+                      decoration: const InputDecoration(labelText: 'عملة الطلب'),
+                      items: _currencies.map((c) => DropdownMenuItem(value: c.id, child: Text('${c.name} (${c.symbol})'))).toList(),
+                      onChanged: (v) => setState(() => _selectedCurrencyId = v),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     value: _paymentMethod,
                     decoration: const InputDecoration(labelText: 'طريقة الدفع'),
                     items: const [
@@ -981,7 +1439,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                     const SizedBox(height: 10),
                     if (_wallets.isNotEmpty)
                       DropdownButtonFormField<int>(
-                        value: _selectedWalletId,
+                    isExpanded: true,
+                        value: _wallets.any((w) => w.id == _selectedWalletId) ? _selectedWalletId : null,
                         decoration: const InputDecoration(labelText: 'المحفظة الإلكترونية'),
                         items: _wallets
                             .map((w) => DropdownMenuItem(value: w.id, child: Text(w.name)))
@@ -1036,6 +1495,7 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                    isExpanded: true,
                           value: _discountType,
                           decoration: const InputDecoration(labelText: 'نوع الخصم'),
                           items: const [
@@ -1074,7 +1534,8 @@ class _AddOrderScreenState extends State<AddOrderScreen> {
                   const SizedBox(height: 10),
                   if (_drivers.isNotEmpty)
                     DropdownButtonFormField<int?>(
-                      value: _selectedDriverId,
+                    isExpanded: true,
+                      value: _drivers.any((d) => d.id == _selectedDriverId) ? _selectedDriverId : null,
                       decoration: const InputDecoration(labelText: 'إسناد إلى مندوب (اختياري)'),
                       items: [
                         const DropdownMenuItem<int?>(value: null, child: Text('بدون إسناد حالياً')),

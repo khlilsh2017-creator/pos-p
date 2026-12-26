@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 import '../core/app_theme.dart';
@@ -24,6 +26,7 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
   Map<String, dynamic> _summary = {};
 
   bool _loading = true;
+  List<Map<String, dynamic>> _offlineQueue = [];
   String _period = 'today';
 
   int get _driverId => widget.user.driverId ?? widget.user.id;
@@ -32,7 +35,7 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 2, vsync: this);
-    _loadAll();
+    _loadOfflineQueue().then((_) => _loadAll());
   }
 
   @override
@@ -41,7 +44,44 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
     super.dispose();
   }
 
+
+  Future<void> _loadOfflineQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('driver_offline_ops_v2');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as List;
+        _offlineQueue = decoded.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveOfflineQueue() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('driver_offline_ops_v2', jsonEncode(_offlineQueue));
+  }
+
+  Future<void> _syncOfflineQueue() async {
+    if (_offlineQueue.isEmpty) return;
+    final remaining = <Map<String, dynamic>>[];
+    int synced = 0;
+    for (final op in _offlineQueue) {
+      try {
+        await ApiClient.instance.post('/driver/update-delivery', op, pageName: 'driver');
+        synced++;
+      } catch (_) {
+        remaining.add(op);
+      }
+    }
+    _offlineQueue = remaining;
+    await _saveOfflineQueue();
+    if (mounted && synced > 0) {
+      showAppSnack(context, 'تمت مزامنة $synced عمليات توصيل معلقة بنجاح', isSuccess: true);
+    }
+  }
+
   Future<void> _loadAll() async {
+    await _syncOfflineQueue();
     setState(() => _loading = true);
     try {
       final results = await Future.wait([
@@ -123,6 +163,7 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
                     style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                    isExpanded: true,
                   value: status,
                   decoration: const InputDecoration(labelText: 'حالة التوصيل'),
                   items: const [
@@ -135,6 +176,7 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
                 if (status == 'تم التوصيل') ...[
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     value: paymentMethod,
                     decoration: const InputDecoration(labelText: 'طريقة التحصيل'),
                     items: const [
@@ -180,7 +222,8 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
                   if (paymentMethod != 'نقدي' && _wallets.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     DropdownButtonFormField<int>(
-                      value: walletId,
+                    isExpanded: true,
+                      value: _wallets.any((w) => w.id == walletId) ? walletId : null,
                       decoration: const InputDecoration(labelText: 'المحفظة'),
                       items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
                       onChanged: (v) => setS(() => walletId = v),
@@ -210,9 +253,15 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
                       await ApiClient.instance.post('/driver/update-delivery', payload, pageName: 'driver');
                       if (ctx.mounted) Navigator.pop(ctx);
                       if (mounted) showAppSnack(context, 'تم تحديث حالة التوصيل بنجاح', isSuccess: true);
-                      _loadAll();
+                      _loadOfflineQueue().then((_) => _loadAll());
                     } catch (e) {
-                      if (mounted) showAppSnack(context, e.toString(), isError: true);
+                      _offlineQueue.add(payload);
+                      await _saveOfflineQueue();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (mounted) {
+                        setState(() {});
+                        showAppSnack(context, 'لا يوجد اتصال — تم حفظ التحديث محلياً وسيتم مزامنته تلقائياً فور عودة الإنترنت');
+                      }
                     }
                   },
                   icon: const Icon(Icons.check_circle_rounded),
@@ -234,6 +283,36 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
 
     return Column(
       children: [
+        if (_offlineQueue.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.warning.withAlpha(28),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.warning.withAlpha(90)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.cloud_off_rounded, color: AppColors.warning, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'يوجد ${_offlineQueue.length} تحديثات محفوظة بدون إنترنت',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.warning),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    await _syncOfflineQueue();
+                    _loadAll();
+                  },
+                  child: const Text('مزامنة الآن'),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
           child: Row(
@@ -257,7 +336,7 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
             selected: {_period},
             onSelectionChanged: (s) {
               setState(() => _period = s.first);
-              _loadAll();
+              _loadOfflineQueue().then((_) => _loadAll());
             },
           ),
         ),
@@ -291,8 +370,15 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text('#${o.id} • ${o.customerName}',
-                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                                          Expanded(
+                                            child: Text(
+                                              '#${o.id} • ${o.customerName}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
                                           StatusPill(label: o.status, color: Fmt.statusColor(o.status)),
                                         ],
                                       ),
@@ -371,7 +457,7 @@ class _DriverScreenState extends State<DriverScreen> with SingleTickerProviderSt
                                               'operation_id': 'ret-${DateTime.now().millisecondsSinceEpoch}',
                                             });
                                             if (mounted) showAppSnack(context, 'تم تأكيد استلام المرتجع', isSuccess: true);
-                                            _loadAll();
+                                            _loadOfflineQueue().then((_) => _loadAll());
                                           } catch (e) {
                                             if (mounted) showAppSnack(context, e.toString(), isError: true);
                                           }

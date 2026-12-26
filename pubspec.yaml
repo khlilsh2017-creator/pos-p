@@ -1,7 +1,7 @@
 name: ibn_mukhtar_mobile_pos
-description: طھط·ط¨ظٹظ‚ ط§ط¨ظ† ط§ظ„ظ…ط®طھط§ط± ظ„ظ„ط·ظ„ط¨ط§طھ ظˆط§ظ„طھظˆطµظٹظ„ ظˆظ†ظ‚ط§ط· ط§ظ„ط¨ظٹط¹ ط§ظ„ظ…ظٹط¯ط§ظ†ظٹط©
+description: تطبيق ابن المختار للطلبات والتوصيل ونقاط البيع الميدانية
 publish_to: 'none'
-version: 2.0.0+1
+version: 2.3.0+4
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -20,6 +20,7 @@ dependencies:
   pdf: ^3.11.1
   printing: ^5.13.4
   share_plus: ^10.1.2
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -30,3 +31,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon.png
+    - assets/fonts/NotoSansArabic-Regular.ttf
+    - assets/fonts/NotoSansArabic-Bold.ttf

@@ -102,6 +102,7 @@ class _RlvScreenState extends State<RlvScreen> with SingleTickerProviderStateMix
                 title: const Text('خصم العربون من الفاتورة', style: TextStyle(fontSize: 13)),
               ),
               DropdownButtonFormField<String>(
+                    isExpanded: true,
                 value: pm,
                 decoration: const InputDecoration(labelText: 'طريقة تحصيل المتبقي'),
                 items: const [
@@ -159,6 +160,7 @@ class _RlvScreenState extends State<RlvScreen> with SingleTickerProviderStateMix
               TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'كود الكوبون (مثل: EID20)')),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                    isExpanded: true,
                 value: type,
                 decoration: const InputDecoration(labelText: 'نوع الخصم'),
                 items: const [
@@ -240,8 +242,15 @@ class _RlvScreenState extends State<RlvScreen> with SingleTickerProviderStateMix
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text('${r.number} • ${r.customerName}',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                    Expanded(
+                                      child: Text(
+                                        '${r.number} • ${r.customerName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
                                     StatusPill(
                                       label: Fmt.reservationStatusLabel(r.status),
                                       color: Fmt.statusColor(r.status),
@@ -259,9 +268,26 @@ class _RlvScreenState extends State<RlvScreen> with SingleTickerProviderStateMix
                                   runSpacing: 8,
                                   children: [
                                     OutlinedButton.icon(
-                                      onPressed: () => PdfInvoiceService.printReservationReceipt(r),
-                                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 17),
-                                      label: const Text('إيصال PDF'),
+                                      onPressed: () async {
+                                        try {
+                                          await PdfInvoiceService.printReservationReceipt(r);
+                                        } catch (e) {
+                                          if (mounted) showAppSnack(context, 'تعذر الطباعة: $e', isError: true);
+                                        }
+                                      },
+                                      icon: const Icon(Icons.print_rounded, size: 17),
+                                      label: const Text('طباعة'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: () async {
+                                        try {
+                                          await PdfInvoiceService.shareReservationReceipt(r);
+                                        } catch (e) {
+                                          if (mounted) showAppSnack(context, 'تعذرت المشاركة: $e', isError: true);
+                                        }
+                                      },
+                                      icon: const Icon(Icons.share_rounded, size: 17),
+                                      label: const Text('مشاركة PDF'),
                                     ),
                                     if (r.status == 'pending_reserve')
                                       FilledButton.tonal(
@@ -328,7 +354,23 @@ class _RlvScreenState extends State<RlvScreen> with SingleTickerProviderStateMix
                                     ],
                                   ),
                                 ),
-                                StatusPill(label: Fmt.money(v.amount), color: AppColors.success),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    StatusPill(label: Fmt.money(v.amount), color: AppColors.success),
+                                    IconButton(
+                                      tooltip: 'طباعة السند PDF',
+                                      icon: const Icon(Icons.print_rounded, size: 19, color: AppColors.primary),
+                                      onPressed: () async {
+                                        try {
+                                          await PdfInvoiceService.printVoucherReceipt(v);
+                                        } catch (e) {
+                                          if (mounted) showAppSnack(context, 'تعذر الطباعة: $e', isError: true);
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
                           );

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../core/api_client.dart';
 import '../core/app_theme.dart';
@@ -151,10 +152,15 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'طلب #${detail.invoiceNumber.isNotEmpty ? detail.invoiceNumber : detail.id}',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                Expanded(
+                  child: Text(
+                    'طلب #${detail.invoiceNumber.isNotEmpty ? detail.invoiceNumber : detail.id}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
                 ),
+                const SizedBox(width: 8),
                 StatusPill(label: detail.status, color: Fmt.statusColor(detail.status)),
               ],
             ),
@@ -212,12 +218,62 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     it.variantLabel.isNotEmpty ? '${it.productName} (${it.variantLabel})' : it.productName,
                     style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                   ),
-                  subtitle: Text('${Fmt.number(it.quantity)} × ${Fmt.money(it.unitPrice, currency: detail.currencySymbol)}'),
-                  trailing: Text(
-                    Fmt.money(it.lineTotal, currency: detail.currencySymbol),
-                    style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${Fmt.number(it.quantity)} × ${Fmt.money(it.unitPrice, currency: detail.currencySymbol)}${it.hasDiscount ? " • خصم ${Fmt.number(it.discount)}" : ""}',
+                      ),
+                      if (it.notes.trim().isNotEmpty)
+                        Text('ملاحظة: ${it.notes.trim()}', style: const TextStyle(color: AppColors.warning, fontSize: 11.5)),
+                    ],
+                  ),
+                  trailing: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (it.hasDiscount)
+                        Text(
+                          Fmt.money(it.grossTotal, currency: detail.currencySymbol),
+                          style: const TextStyle(fontSize: 10.5, color: AppColors.lightMuted, decoration: TextDecoration.lineThrough),
+                        ),
+                      Text(
+                        Fmt.money(it.lineTotal, currency: detail.currencySymbol),
+                        style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primary),
+                      ),
+                    ],
                   ),
                 )),
+            if (detail.orderImages.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('الصور المرفقة (${detail.orderImages.length})', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 86,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: detail.orderImages.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, idx) {
+                    final src = detail.orderImages[idx];
+                    Widget imgWidget;
+                    if (src.startsWith('data:image')) {
+                      try {
+                        imgWidget = Image.memory(base64Decode(src.split(',').last), fit: BoxFit.cover);
+                      } catch (_) {
+                        imgWidget = const Icon(Icons.broken_image_outlined);
+                      }
+                    } else {
+                      imgWidget = Image.network(src, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined));
+                    }
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(width: 86, height: 86, child: imgWidget),
+                    );
+                  },
+                ),
+              ),
+            ],
             const Divider(),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -235,9 +291,26 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: () => PdfInvoiceService.printOrderInvoice(detail),
-                  icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
+                  onPressed: () async {
+                    try {
+                      await PdfInvoiceService.printOrderInvoice(detail);
+                    } catch (e) {
+                      if (mounted) showAppSnack(context, 'تعذر الطباعة: $e', isError: true);
+                    }
+                  },
+                  icon: const Icon(Icons.print_rounded, size: 18),
                   label: const Text('طباعة PDF'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      await PdfInvoiceService.shareOrderInvoice(detail);
+                    } catch (e) {
+                      if (mounted) showAppSnack(context, 'تعذرت مشاركة PDF: $e', isError: true);
+                    }
+                  },
+                  icon: const Icon(Icons.share_rounded, size: 18),
+                  label: const Text('مشاركة PDF'),
                 ),
                 if (detail.isOperational) ...[
                   FilledButton.tonalIcon(
@@ -350,7 +423,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Text('إسناد الطلب #${order.id} لمندوب', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           content: DropdownButtonFormField<int>(
-            value: chosenId,
+                    isExpanded: true,
+            value: _drivers.any((d) => d.id == chosenId) ? chosenId : null,
             decoration: const InputDecoration(labelText: 'اختر المندوب'),
             items: _drivers.map((d) => DropdownMenuItem(value: d.id, child: Text(d.name))).toList(),
             onChanged: (v) => setD(() => chosenId = v),
@@ -396,6 +470,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<String>(
+                    isExpanded: true,
                 value: selected,
                 decoration: const InputDecoration(labelText: 'الحالة الجديدة'),
                 items: const [
@@ -418,7 +493,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   await ApiClient.instance.post('/online-orders/update-status', {
                     'order_id': order.id,
                     'new_status': selected,
-                    if (noteCtrl.text.trim().isNotEmpty) 'note': noteCtrl.text.trim(),
+                    if (noteCtrl.text.trim().isNotEmpty) 'notes': noteCtrl.text.trim(),
                   });
                   if (ctx.mounted) Navigator.pop(ctx);
                   if (mounted) showAppSnack(context, 'تم تحديث الحالة بنجاح', isSuccess: true);
@@ -467,6 +542,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     style: const TextStyle(fontSize: 12.5, color: AppColors.primary, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                    isExpanded: true,
                   value: type,
                   decoration: const InputDecoration(labelText: 'نوع التسوية'),
                   items: const [
@@ -478,6 +554,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
+                    isExpanded: true,
                   value: method,
                   decoration: const InputDecoration(labelText: 'طريقة الدفع'),
                   items: const [
@@ -517,7 +594,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                 if ((method == 'wallet' || method == 'mixed') && _wallets.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   DropdownButtonFormField<int>(
-                    value: walletId,
+                    isExpanded: true,
+                    value: _wallets.any((w) => w.id == walletId) ? walletId : null,
                     decoration: const InputDecoration(labelText: 'المحفظة'),
                     items: _wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
                     onChanged: (v) => setS(() => walletId = v),
@@ -638,6 +716,79 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     }
   }
 
+
+  Future<void> _openDriverStatement(DriverModel driver) async {
+    try {
+      final res = await ApiClient.instance.get('/drivers/transactions?driver_id=${driver.id}&limit=50', pageName: 'orders');
+      final raw = res is List ? res : (res is Map ? (res['transactions'] ?? res['rows'] ?? res['data'] ?? []) : []);
+      final list = raw is List ? raw.whereType<Map<String, dynamic>>().toList() : <Map<String, dynamic>>[];
+      if (!mounted) return;
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        builder: (ctx) => Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text('كشف حساب: ${driver.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        await PdfInvoiceService.printDriverStatement(driver, list);
+                      } catch (e) {
+                        if (mounted) showAppSnack(context, 'تعذر طباعة الكشف: $e', isError: true);
+                      }
+                    },
+                    icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                    label: const Text('PDF'),
+                  ),
+                ],
+              ),
+              Text('الرصيد الحالي: ${Fmt.money(driver.balance)}',
+                  style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              if (list.isEmpty)
+                const Padding(padding: EdgeInsets.all(20), child: Text('لا توجد حركات مسجلة', textAlign: TextAlign.center))
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 360),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: list.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final t = list[i];
+                      final amt = asDouble(t['amount']);
+                      return ListTile(
+                        dense: true,
+                        title: Text(asStr(t['notes'] ?? t['description'] ?? t['type'], 'حركة مالية'),
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                        subtitle: Text(Fmt.dateTime(asStr(t['created_at'] ?? t['date']))),
+                        trailing: StatusPill(
+                          label: Fmt.money(amt),
+                          color: amt >= 0 ? AppColors.success : AppColors.danger,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showAppSnack(context, e.toString(), isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -746,10 +897,15 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      '#${o.invoiceNumber.isNotEmpty ? o.invoiceNumber : o.id} • ${o.customerName}',
-                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                    Expanded(
+                                      child: Text(
+                                        '#${o.invoiceNumber.isNotEmpty ? o.invoiceNumber : o.id} • ${o.customerName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                      ),
                                     ),
+                                    const SizedBox(width: 8),
                                     StatusPill(label: o.status, color: Fmt.statusColor(o.status)),
                                   ],
                                 ),
@@ -768,9 +924,13 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                       Fmt.money(o.totalAmount, currency: o.currencySymbol),
                                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.primary),
                                     ),
-                                    Text(
-                                      o.driverName.isNotEmpty ? 'المندوب: ${o.driverName}' : Fmt.dateOnly(o.createdAt),
-                                      style: const TextStyle(fontSize: 11.5, color: AppColors.lightMuted, fontWeight: FontWeight.w600),
+                                    Flexible(
+                                      child: Text(
+                                        o.driverName.isNotEmpty ? 'المندوب: ${o.driverName}' : Fmt.dateOnly(o.createdAt),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 11.5, color: AppColors.lightMuted, fontWeight: FontWeight.w600),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -833,22 +993,24 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   ],
                 ),
                 const SizedBox(height: 10),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _openUnreceivedOrders(d),
-                        icon: const Icon(Icons.inventory_rounded, size: 17),
-                        label: Text('استلام طلبات (${d.pendingCount})'),
-                      ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openUnreceivedOrders(d),
+                      icon: const Icon(Icons.inventory_rounded, size: 16),
+                      label: Text('استلام (${d.pendingCount})'),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => _openSettlementSheet(d),
-                        icon: const Icon(Icons.payments_rounded, size: 17),
-                        label: const Text('تسوية مالية'),
-                      ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openDriverStatement(d),
+                      icon: const Icon(Icons.receipt_long_rounded, size: 16),
+                      label: const Text('كشف حساب'),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () => _openSettlementSheet(d),
+                      icon: const Icon(Icons.payments_rounded, size: 16),
+                      label: const Text('تسوية مالية'),
                     ),
                   ],
                 ),
